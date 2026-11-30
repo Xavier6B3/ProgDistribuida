@@ -10,6 +10,7 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.util.List;
 
@@ -21,28 +22,46 @@ public class AuthorRest {
   final AuthorRepository authorRepository;
 
   @Inject
+  @ConfigProperty(name = "quarkus.http.port")
+  Integer serverPort;
+
+  @Inject
   public AuthorRest(AuthorRepository authorRepository) {
     this.authorRepository = authorRepository;
   }
 
+  private Author withServerPort(Author author) {
+    author.setName("%s (%d)".formatted(author.getName(), serverPort));
+    return author;
+  }
+
   @GET
   public List<Author> getAll() {
-    return authorRepository.listAll();
+    return authorRepository.listAll()
+        .stream()
+        .peek(author -> {
+          var newName = "%s (%d)".formatted(author.getName(), serverPort);
+          author.setName(newName);
+        })
+        .toList();
   }
 
   @GET
   @Path("/{id}")
   public Response getById(@PathParam("id") Integer id) {
     return authorRepository.findByIdOptional(id)
-            .map(Response::ok)
-            .orElse(Response.status(Response.Status.NOT_FOUND))
-            .build();
+        .map(this::withServerPort)
+        .map(Response::ok)
+        .orElse(Response.status(Response.Status.NOT_FOUND))
+        .build();
   }
 
   @GET
   @Path("/find/{isbn}")
   public List<Author> findByBook(@PathParam("isbn") String isbn) {
-    return authorRepository.findByBook(isbn);
-
+    return authorRepository.findByBook(isbn)
+        .stream()
+        .map(this::withServerPort)
+        .toList();
   }
 }
