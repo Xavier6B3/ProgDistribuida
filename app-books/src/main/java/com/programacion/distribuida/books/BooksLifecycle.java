@@ -3,6 +3,7 @@ package com.programacion.distribuida.books;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
 import io.vertx.core.Vertx;
+import io.vertx.ext.consul.CheckOptions;
 import io.vertx.ext.consul.ConsulClient;
 import io.vertx.ext.consul.ConsulClientOptions;
 import io.vertx.ext.consul.ServiceOptions;
@@ -11,6 +12,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+import java.net.InetAddress;
 
 @ApplicationScoped
 public class BooksLifecycle {
@@ -35,9 +38,13 @@ public class BooksLifecycle {
 
   @PostConstruct
   void construct() {
-    String ipAdress = "127.0.0.1";
-    // Asigna al atributo de clase y separa con comas
-    this.serviceId = "%s-%s:%d".formatted(appName, ipAdress, appPort);
+    try {
+      String ipAdress = InetAddress.getLocalHost().getHostName();
+      // Asigna al atributo de clase y separa con comas
+      this.serviceId = "%s-%s:%d".formatted(appName, ipAdress, appPort);
+    } catch (Exception ex) {
+      ex.printStackTrace();
+    }
   }
 
   void init(@Observes StartupEvent event, Vertx vertx) {
@@ -49,13 +56,20 @@ public class BooksLifecycle {
           .setPort(consulPort);
       ConsulClient client = ConsulClient.create(vertx, options);
 
-      String ipAdress = "127.0.0.1";
+      String ipAdress = InetAddress.getLocalHost().getHostName();
+
+      String urlCheck = String.format("http://%s:%d/ping", ipAdress, appPort);
+      CheckOptions checkOptions = new CheckOptions()
+          .setHttp(urlCheck)
+          .setInterval("10s")
+          .setDeregisterAfter("20s");
 
       ServiceOptions serviceOptions = new ServiceOptions()
-          .setName("app-books")
+          .setName(appName)
           .setId(serviceId)
           .setAddress(ipAdress)
-          .setPort(appPort);
+          .setPort(appPort)
+          .setCheckOptions(checkOptions);
 
       client.registerService(serviceOptions)
           .onSuccess(it -> System.out.println("Service registered successfully: " + serviceId))

@@ -1,0 +1,95 @@
+================================================================================
+GUÍA DE COMANDOS - PROGRAMACIÓN DISTRIBUIDA (QUARKUS + CONSUL + STORK)
+================================================================================
+
+--------------------------------------------------------------------------------
+1. SERVICIOS PREVIOS (BASE DE DATOS Y CONSUL)
+--------------------------------------------------------------------------------
+# Levantar PostgreSQL (puerto 5433 - books-db)
+docker compose up -d
+
+# Crear y levantar Consul por primera vez (puerto 8500, --network host para que los health checks alcancen /ping)
+docker run -d --name consul --network host hashicorp/consul agent -dev -client=0.0.0.0
+
+# Si el contenedor de Consul ya fue creado antes (ej. tras reiniciar la PC):
+docker start consul
+
+# Ver contenedores corriendo
+docker ps
+
+
+--------------------------------------------------------------------------------
+2. COMPILAR LOS MICROSERVICIOS (GENERAR quarkus-run.jar)
+--------------------------------------------------------------------------------
+# Ejecutar desde la raíz del proyecto (/home/labcom/IdeaProjects/prog-distribuida)
+./gradlew :app-authors:quarkusBuild
+./gradlew :app-books:quarkusBuild
+
+
+--------------------------------------------------------------------------------
+3. LEVANTAR MÚLTIPLES INSTANCIAS (COPIAS) POR TERMINAL
+--------------------------------------------------------------------------------
+# Abrir una terminal por cada instancia:
+
+--- app-authors (puertos 8070, 8071, 8072) ---
+java -Dquarkus.http.port=8070 -jar app-authors/build/quarkus-app/quarkus-run.jar
+java -Dquarkus.http.port=8071 -jar app-authors/build/quarkus-app/quarkus-run.jar
+java -Dquarkus.http.port=8072 -jar app-authors/build/quarkus-app/quarkus-run.jar
+
+--- app-books (puertos 8080, 8081, 8082) ---
+java -Dquarkus.http.port=8080 -jar app-books/build/quarkus-app/quarkus-run.jar
+java -Dquarkus.http.port=8081 -jar app-books/build/quarkus-app/quarkus-run.jar
+java -Dquarkus.http.port=8082 -jar app-books/build/quarkus-app/quarkus-run.jar
+
+--- app-customers (Spring Boot - puerto 8090) ---
+./gradlew :app-customers:bootRun
+
+
+--------------------------------------------------------------------------------
+4. URLS PARA PROBAR Y VERIFICAR
+--------------------------------------------------------------------------------
+- Panel de Consul (Service Discovery):
+  http://localhost:8500   (ir a la pestaña "Services")
+
+- API de Authors:
+  http://localhost:8070/authors
+  http://localhost:8070/authors/1
+  http://localhost:8070/authors/find/{isbn}
+
+- API de Books (balanceo round-robin hacia app-authors):
+  http://localhost:8080/books
+  http://localhost:8080/books/test
+
+
+--------------------------------------------------------------------------------
+5. DETENER INSTANCIAS: FORMA NORMAL VS. FORMA BRUSCA (SIMULAR FALLO)
+--------------------------------------------------------------------------------
+
+A) FORMA NORMAL (Ctrl + C en la terminal):
+   - Quarkus dispara el evento ShutdownEvent.
+   - Se ejecuta el método destroy() en AuthorsLifecycle / BooksLifecycle.
+   - El servicio se desregistra correctamente de Consul (deregisterService).
+   - Al balancear, Stork ya no enviará peticiones a esa instancia.
+
+B) FORMA BRUSCA (kill -9 - simula caída inesperada / fallo de máquina):
+
+   Paso 1: Buscar el proceso por su puerto (ejemplo: instancia 8072):
+   ps fax | grep 8072
+
+   Paso 2: Identificar el PID (ID del proceso, primer número de la fila).
+   Ejemplo de PID: 34548
+
+   Paso 3: Matar el proceso de forma brusca (sin cierre limpio):
+   kill -9 34548
+
+   ¿QUÉ OCURRE AL MATAR EL PROCESO CON kill -9?
+   1. Como el proceso terminó de golpe, NO se ejecuta ShutdownEvent ni destroy().
+   2. En el registro de Consul SIGUE apareciendo la instancia del puerto 8072
+      como si estuviera activa.
+   3. Cuando app-books consulta la lista de instancias en Consul y Stork intenta
+      balancear (round-robin) enviando una petición al puerto 8072, se produce
+      un ERROR de conexión (no se puede conectar a la máquina/puerto 8072 porque
+      el proceso ya no está corriendo).
+   4. Por esto en arquitecturas distribuidas reales se requieren Health Checks
+      en Consul (para detectar y sacar instancias caídas) y tolerancia a fallos
+      (retries / circuit breaker).
