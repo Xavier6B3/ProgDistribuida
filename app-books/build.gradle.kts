@@ -39,10 +39,12 @@ dependencies {
 
     //Service Discovery
     implementation("io.smallrye.reactive:smallrye-mutiny-vertx-consul-client")
+    implementation("io.quarkus:quarkus-jackson")
 
     //Load Balancer
     implementation("io.quarkus:quarkus-smallrye-stork")
-    implementation("io.smallrye.stork:stork-service-discovery-static-list")
+    //implementation("io.smallrye.stork:stork-service-discovery-static-list")
+    implementation("io.smallrye.stork:stork-service-discovery-consul")
 }
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"

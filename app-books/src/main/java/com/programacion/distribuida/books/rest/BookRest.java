@@ -79,7 +79,7 @@ public class BookRest {
     return ser;
   }
 
-  
+
 
   @GET
   @Path("/find/{authorId}")
