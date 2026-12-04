@@ -8,15 +8,27 @@
 		format console
 	}
 
+	#http://127.0.0.1:9091/app-authors/authors => StripPrefix
+	#http://127.0.0.1:8070/authors
+	#http://127.0.0.1:8071/authors
+
+
+	#FORMA ESTATICA
+
 	handle_path /app-authors/* {
 		reverse_proxy http://127.0.0.1:8070 http://127.0.0.1:8071 http://127.0.0.1:8072 {
 			lb_policy round_robin
+			health_uri /ping
+			health_interval 10s
+
 		}
 	}
 
     handle_path /app-books/* {
         reverse_proxy http://127.0.0.1:8080 {
             lb_policy round_robin
+			health_uri /ping
+			health_interval 10s
         }
     }
 }
