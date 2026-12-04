@@ -1,5 +1,5 @@
 ================================================================================
-GUÍA DE COMANDOS - PROGRAMACIÓN DISTRIBUIDA (QUARKUS + CONSUL + STORK)
+GUÍA DE COMANDOS - PROGRAMACIÓN DISTRIBUIDA (QUARKUS + CONSUL + STORK + CADDY + TRAEFIK)
 ================================================================================
 
 --------------------------------------------------------------------------------
@@ -93,3 +93,134 @@ B) FORMA BRUSCA (kill -9 - simula caída inesperada / fallo de máquina):
    4. Por esto en arquitecturas distribuidas reales se requieren Health Checks
       en Consul (para detectar y sacar instancias caídas) y tolerancia a fallos
       (retries / circuit breaker).
+
+
+--------------------------------------------------------------------------------
+6. PROXY INVERSO Y BALANCEO DE CARGA CON CADDY
+--------------------------------------------------------------------------------
+# Ubicación de los archivos:
+# - Ejecutable Caddy: /home/labcom/IdeaProjects/Home/caddy_linux_amd64
+# - Archivo Caddyfile: /home/labcom/IdeaProjects/prog-distribuida/deployment/proxy-caddy/Caddyfile
+
+# Paso 1: Entrar a la carpeta del Caddyfile (así caddy-access.log se guarda aquí)
+cd /home/labcom/IdeaProjects/prog-distribuida/deployment/proxy-caddy
+
+# Paso 2: Dar permisos de ejecución al binario (solo hace falta la primera vez)
+chmod +x /home/labcom/IdeaProjects/Home/caddy_linux_amd64
+
+# Paso 3: Validar la sintaxis del Caddyfile
+/home/labcom/IdeaProjects/Home/caddy_linux_amd64 validate --config Caddyfile
+
+# (Opcional) Formatear automáticamente el Caddyfile (quita warnings de indentación)
+/home/labcom/IdeaProjects/Home/caddy_linux_amd64 fmt --overwrite Caddyfile
+
+# Paso 4: Ejecutar Caddy
+/home/labcom/IdeaProjects/Home/caddy_linux_amd64 run --config Caddyfile
+
+# Recargar configuración SIN detener Caddy (cuando editas el Caddyfile mientras corre):
+/home/labcom/IdeaProjects/Home/caddy_linux_amd64 reload --config Caddyfile
+
+# Ver qué instancias de Quarkus y Caddy están corriendo actualmente:
+ps aux | grep -E "quarkus|caddy" | grep -v grep
+
+# Ver si un puerto ya está ocupado (ej. si sale "bind: address already in use"):
+ss -tulpn | grep :9090
+# (alternativa: lsof -i :9090)
+
+
+--- CONFIGURACIÓN ACTUAL DEL Caddyfile (deployment/proxy-caddy/Caddyfile) ---
+{
+    auto_https off
+}
+
+:9091 {
+    log {
+        output file caddy-access.log
+        format console
+    }
+
+    handle_path /app-authors/* {
+        reverse_proxy http://127.0.0.1:8070 http://127.0.0.1:8071 http://127.0.0.1:8072 {
+            lb_policy round_robin
+        }
+    }
+
+    handle_path /app-books/* {
+        reverse_proxy http://127.0.0.1:8080 {
+            lb_policy round_robin
+        }
+    }
+}
+
+--- EXPLICACIÓN DEL Caddyfile ---
+- auto_https off:
+  Desactiva HTTPS automático para trabajar en local con HTTP simple.
+- :9091:
+  Puerto donde escucha Caddy (evitamos :9090 si ya está ocupado y puertos < 1024
+  como :80 o :91 porque en Linux requieren permisos de administrador / sudo).
+- log { output file caddy-access.log / format console }:
+  Guarda los registros de peticiones en el archivo caddy-access.log.
+- handle_path /app-authors/*:
+  Captura cualquier ruta que empiece por /app-authors/ y ELIMINA el prefijo
+  /app-authors antes de reenviarla al microservicio (ej. /app-authors/authors
+  llega al servicio como /authors).
+- reverse_proxy ... { lb_policy round_robin }:
+  Reparte las peticiones entre las instancias indicadas por turnos (round-robin).
+
+--- URLS PARA PROBAR A TRAVÉS DE CADDY ---
+- Authors (balanceo entre 8070, 8071 y 8072):
+  http://localhost:9091/app-authors/authors
+  http://localhost:9091/app-authors/authors/1
+
+- Books (redirigido al 8080):
+  http://localhost:9091/app-books/books
+
+--- ERRORES COMUNES CON CADDY (PARA RECORDAR) ---
+1. "auto_http off" -> INCORRECTO. Debe ser "auto_https off" (con 's').
+2. "http://127.0.0.1:8071{" -> INCORRECTO. Siempre dejar un espacio antes de "{".
+3. "handle_path /app-authors" sin "/*" -> solo coincide con la ruta exacta; usar
+   "handle_path /app-authors/*" para incluir subrutas como /app-authors/authors.
+4. "bind: address already in use" -> el puerto ya está usado por otro proceso;
+   verificar con "ss -tulpn | grep :PUERTO" o cambiar a un puerto libre (ej. :9091).
+5. Si modificas el Caddyfile mientras Caddy corre, ejecuta "reload" (o reinicia
+   Caddy con Ctrl+C y vuelve a correr "run") para aplicar los cambios.
+
+
+--------------------------------------------------------------------------------
+7. PROXY INVERSO CON TRAEFIK
+--------------------------------------------------------------------------------
+# Ubicación del ejecutable: /home/labcom/IdeaProjects/Home/traefik_v3.8.0_linux_amd64/traefik
+
+# Entrar a la carpeta donde está Traefik:
+cd /home/labcom/IdeaProjects/Home/traefik_v3.8.0_linux_amd64
+
+# Dar permisos de ejecución (solo la primera vez, si hace falta):
+chmod +x traefik
+
+# Verificar la versión instalada de Traefik:
+./traefik version
+
+# Levantar Traefik con el Dashboard / API habilitado en modo desarrollo (inseguro):
+sudo ./traefik -api.insecure=true
+# (Nota: también funciona con doble guion: sudo ./traefik --api.insecure=true)
+# (Si el puerto 8080 está ocupado por app-books, usar otro puerto para el dashboard:)
+# sudo ./traefik --api.insecure=true --entryPoints.traefik.address=:8088
+
+# Abrir el Dashboard desde otra terminal (o consultarlo por curl):
+xdg-open http://localhost:8080/dashboard/
+curl http://localhost:8080/api/overview
+
+--- NOTAS IMPORTANTES DE TRAEFIK (PARA ESTUDIAR) ---
+- ¿Por qué lleva "sudo"?
+  Porque por defecto Traefik intenta escuchar en el puerto 80 (HTTP), y en Linux
+  los puertos menores a 1024 requieren permisos de administrador (root).
+- ¿Qué hace "-api.insecure=true"?
+  Activa la API y el Dashboard web de Traefik sin autenticación (solo para
+  pruebas locales; NO usar en producción).
+- URL del Dashboard de Traefik:
+  http://localhost:8080/dashboard/
+- ¡OJO CON EL PUERTO 8080!
+  Por defecto el Dashboard de Traefik usa el puerto 8080. Si ya tienes corriendo
+  app-books en el puerto 8080, puede haber conflicto de puerto ("address already
+  in use"). En ese caso, detén la instancia 8080 de app-books o cambia el puerto
+  del entrypoint de Traefik.
