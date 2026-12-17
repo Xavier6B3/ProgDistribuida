@@ -1,5 +1,5 @@
 ================================================================================
-GUÍA DE COMANDOS - PROGRAMACIÓN DISTRIBUIDA (QUARKUS + CONSUL + STORK + CADDY + TRAEFIK)
+GUÍA DE COMANDOS - PROGRAMACIÓN DISTRIBUIDA (QUARKUS + CONSUL + STORK + CADDY + TRAEFIK + DOCKER)
 ================================================================================
 
 --------------------------------------------------------------------------------
@@ -224,3 +224,135 @@ curl http://localhost:8080/api/overview
   app-books en el puerto 8080, puede haber conflicto de puerto ("address already
   in use"). En ese caso, detén la instancia 8080 de app-books o cambia el puerto
   del entrypoint de Traefik.
+
+
+--------------------------------------------------------------------------------
+8. CONSTRUIR IMAGEN DOCKER DE UN MICROSERVICIO (app-authors)
+--------------------------------------------------------------------------------
+# Paso 1: Compilar primero desde la raíz del proyecto para generar build/quarkus-app/
+cd /home/labcom/IdeaProjects/prog-distribuida
+./gradlew :app-authors:quarkusBuild
+
+# Paso 2: Entrar a la carpeta del microservicio (contexto de construcción ".")
+cd /home/labcom/IdeaProjects/prog-distribuida/app-authors
+
+# Paso 3: Construir la imagen Docker usando Dockerfile.jvm
+docker build -f src/main/docker/Dockerfile.jvm -t app-authors .
+
+# Ver todas las imágenes Docker que tenemos:
+docker image ls
+
+# Verificar específicamente la imagen creada (app-authors):
+docker images | grep app-authors
+
+# Paso 4: Ejecutar un contenedor desde la imagen (y borrar el contenedor al terminar)
+docker run --rm --name app-authors1 app-authors
+
+--- EXPLICACIÓN DE docker run --rm ---
+- --rm (CON DOBLE GUION, NO "-rm"):
+  Elimina automáticamente el CONTENEDOR (app-authors1) cuando termina de
+  ejecutarse o se detiene. OJO: borra el contenedor, NO la imagen (la imagen
+  "app-authors" sigue disponible en Docker para crear nuevos contenedores).
+- --name app-authors1:
+  Asigna un nombre legible al contenedor en ejecución.
+- app-authors:
+  Nombre de la imagen desde la cual se crea el contenedor.
+- ¿Importa desde qué carpeta se ejecuta "docker run"?
+  NO. A diferencia de "docker build ... .", este comando se puede correr desde
+  cualquier directorio porque usa directamente la imagen que ya está guardada
+  en Docker (no lee archivos locales de la carpeta actual).
+- Error común: escribir "-rm" con un solo guion falla ("unknown shorthand flag");
+  siempre debe llevar doble guion: "--rm".
+
+--- EXPLICACIÓN DE docker build ---
+- -f src/main/docker/Dockerfile.jvm:
+  Indica la ruta del archivo Dockerfile a utilizar (ya que no está en la raíz
+  del módulo ni se llama simplemente "Dockerfile").
+- -t app-authors:
+  Asigna el nombre/etiqueta (tag) a la imagen generada (por defecto :latest).
+- . (punto final - contexto de construcción / build context):
+  Indica el directorio actual (app-authors) desde donde Docker tomará los
+  archivos para las instrucciones COPY del Dockerfile (build/quarkus-app/...).
+
+--- OBSERVACIÓN IMPORTANTE: WINDOWS VS. LINUX CON EL CONTEXTO "." ---
+- ¿Por qué esto es un problema en Windows y en Linux no pasa nada?
+  * En LINUX (este entorno): estamos conectados DIRECTAMENTE al Docker de la
+    máquina (Docker Engine corre nativo sobre el mismo kernel y sistema de
+    archivos, sin máquina virtual intermedia). No consume recursos extra de una
+    VM y al ejecutar "docker build ... ." lee el contexto directamente, rápido
+    y sin problemas.
+  * En WINDOWS (Docker Desktop): Docker NO corre nativamente en Windows; Docker
+    Desktop instala y levanta una MÁQUINA VIRTUAL Linux (WSL2 / Hyper-V).
+    - Mayor consumo de recursos: solo levantar esa máquina virtual ya consume
+      más RAM y CPU (adicionales a Windows y a los propios contenedores).
+    - Copia del directorio: al pasar "." como contexto de construcción, Docker
+      tiene que COPIAR / TRANSFERIR ese directorio completo desde Windows hacia
+      la máquina virtual Linux antes de construir la imagen.
+- Problemas / errores que provoca en Windows:
+  1. Copia innecesaria y lentitud: si no hay ".dockerignore" (o si se ejecuta
+     desde una carpeta superior), se copian desde Windows hacia la VM muchos
+     archivos que no se necesitan (.git, .gradle, código fuente, temporales),
+     consumiendo tiempo, disco y memoria.
+  2. Errores de archivos bloqueados, permisos o rutas: en Windows los archivos
+     abiertos (por IntelliJ/Gradle), las rutas con "\" o permisos distintos a
+     Linux pueden provocar errores al copiar el directorio hacia la VM durante
+     el build.
+  3. Rendimiento I/O degradado: transferir muchos archivos pequeños entre el
+     filesystem de Windows y la máquina virtual Linux es mucho más lento que
+     construir en Linux nativo.
+- Buenas prácticas si se trabaja en Windows:
+  * Ejecutar el "docker build" siempre dentro de la carpeta exacta del
+    microservicio (ej. app-authors) y no desde carpetas padre.
+  * Agregar un ".dockerignore" para enviar solo lo necesario (build/quarkus-app).
+  * Con WSL2, mantener el proyecto dentro del sistema de archivos Linux de WSL2
+    y no en C:\ (/mnt/c/...).
+
+--- NOTA SOBRE CAPAS EN Dockerfile.jvm ---
+- En app-authors/src/main/docker/Dockerfile.jvm se copian primero las capas más
+  estáticas (lib, luego quarkus) y al final lo que cambia más seguido (app y
+  quarkus-run.jar). Así Docker reutiliza la caché y reconstruye mucho más rápido.
+
+--- TRABAJO A FUTURO (DEMÁS MICROSERVICIOS) ---
+- Replicar este mismo proceso creando el Dockerfile correspondiente y
+  construyendo la imagen para los demás microservicios:
+  * Para app-books (entrando a /home/labcom/IdeaProjects/prog-distribuida/app-books
+    luego de compilar con ./gradlew :app-books:quarkusBuild):
+    docker build -f src/main/docker/Dockerfile.jvm -t app-books .
+  * Y de forma equivalente para el resto de microservicios (ej. app-customers,
+    ajustando su Dockerfile según su empaquetado de Spring Boot / Gradle).
+
+
+--------------------------------------------------------------------------------
+9. LEVANTAR SERVICIOS CON DOCKER COMPOSE (deployment/app-book-store)
+--------------------------------------------------------------------------------
+# Paso 1: Entrar a la carpeta donde está el docker-compose.yml
+cd /home/labcom/IdeaProjects/prog-distribuida/deployment/app-book-store
+
+# Paso 2: Levantar los servicios SIN "-d" (en primer plano / foreground, viendo los logs en vivo)
+docker compose up
+# (Para detenerlo en este modo: Ctrl + C en la misma terminal)
+
+# Levantar los servicios CON "-d" (-d -> background / segundo plano, deja la terminal libre):
+docker compose up -d
+
+# Detener y eliminar los contenedores levantados por docker compose:
+docker compose down
+
+--- NOTAS Y ERRORES COMUNES CON DOCKER COMPOSE ---
+- Diferencia entre "docker compose up" y "docker compose up -d":
+  * docker compose up     -> primer plano (foreground), muestra los logs en
+                             tiempo real en la terminal.
+  * docker compose up -d  -> background (detached / segundo plano), te devuelve
+                             la terminal libre para seguir trabajando.
+- Siempre lleva "docker" al inicio y "up" al final: "docker compose up"
+  (NO "compose app" ni "compouse app"; tampoco instalar "mailcap" si Ubuntu lo
+  sugiere).
+- Exponer puertos ("ports"): para acceder a un servicio desde el navegador del
+  host (ej. http://localhost:8080/authors), el servicio en docker-compose.yml
+  debe tener publicado el puerto (ej. ports: - "8080:8080"). Entre contenedores
+  dentro del mismo compose se comunican directo por nombre de servicio y puerto
+  interno (ej. books-db:5432) sin necesidad de exponer el puerto al host.
+- OJO con el puerto 5433: si en docker-compose.yml se descomenta "5433:5432"
+  para "books-db" y ya había otro contenedor de Postgres usando el 5433, habrá
+  conflicto de puerto hasta detener el anterior.
+

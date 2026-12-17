@@ -1,0 +1,25 @@
+#construir imagen docker comando
+#docker build -f src/main/docker/Dockerfile.jvm -t app-authors .
+#
+#Ver las imagenes docker en la maquina
+#docker image ls
+
+
+#eliminar contenedor
+#docker run --rm --name app-authors1 app-authors
+
+FROM eclipse-temurin:25.0.5.1_2-jre-alpine
+
+ENV LANGUAGE='en_US:en'
+
+RUN mkdir /app
+WORKDIR /app
+
+#siempre lo mas estatico al inicio lo que cambia al ultimo para que no tome tiempo al reconstruir
+COPY build/quarkus-app/lib ./lib
+COPY build/quarkus-app/quarkus ./quarkus
+COPY build/quarkus-app/app ./app
+COPY build/quarkus-app/quarkus-run.jar app.jar
+
+CMD ["java", "-jar", "app.jar"]
+

@@ -1,0 +1,11 @@
+#traefik -api.insecure = true -api.dashboard=true -entrypoints.http.address=:80 -entrypoints.traefik.address=:8088
+
+#Ejecutar traefik
+api:
+  insecure: true
+  dashboard: true
+  entryPoints:
+    http:
+      address: ":7070"
+    traefik:
+      address: ":8888"
