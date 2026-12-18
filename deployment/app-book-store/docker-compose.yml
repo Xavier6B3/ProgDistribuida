@@ -1,3 +1,6 @@
+#docker compose up
+#docker compose up -d -> background
+#INDRAESTRUCTURA DE LA BASE DE DATOS
 services:
   books-db:
     image: postgres
@@ -8,6 +11,31 @@ services:
       POSTGRES_DB: books-db
 #    ports:
 #      - "5433:5432"
+#SERVIDOR DE CONSUL
+  consul:
+    image: consul:1.15.4
+    #image: hashicorp/consul
+    command: |
+      agent -dev
+      -ui
+      -bind 0.0.0.0
+      -client 0.0.0.0
+    ports:
+      - "8500:8500"
+
+  #proxy
+  proxy:
+    image: traefik:3.8.3
+    command: |
+      --api.insecure=true
+      --api.dashboard=true
+      --providers.consulCatalog
+      --providers.consulCatalog.endpoint.address=consul:8500
+      --providers.consulCatalog.refreshInterval=5s
+      --providers.consulCatalog.exposedByDefault=false
+    ports:
+      - "8888:8080"
+      - "8080:80"
 
   authors:
       image: app-authors
@@ -16,9 +44,13 @@ services:
         QUARKUS_DATASOURCE_USERNAME: postgres
         QUARKUS_DATASOURCE_PASSWORD: postgres
         QUARKUS_HTTP_PORT: 8080
+        CONSUL_HOST: consul
+        CONSUL_PORT: 8500
+      deploy:
+        replicas: 1
 
-      ports:
-        - "8080:8080"
+#      ports:
+#        - "8080:8080"
 
   books:
     image: app-books
@@ -27,6 +59,9 @@ services:
       QUARKUS_DATASOURCE_USERNAME: postgres
       QUARKUS_DATASOURCE_PASSWORD: postgres
       QUARKUS_HTTP_PORT: 8080
-
-    ports:
-      - "8081:8080"
+      CONSUL_HOST: consul
+      CONSUL_PORT: 8500
+    deploy:
+      replicas: 1
+#    ports:
+#      - "7070:8080"

@@ -356,3 +356,77 @@ docker compose down
   para "books-db" y ya había otro contenedor de Postgres usando el 5433, habrá
   conflicto de puerto hasta detener el anterior.
 
+--- URLS PARA ENTRAR DESDE AFUERA (HOST / NAVEGADOR) EN app-book-store ---
+- Proxy Traefik (entrada HTTP externa, mapeada "8080:80"):
+  http://127.0.0.1:8080   (equivalente a http://localhost:8080)
+  * OJO: con "--providers.consulCatalog.exposedByDefault=true", Traefik crea por
+    defecto reglas por Host: Host(`app-authors`), Host(`app-books`) y Host(`consul`).
+    - Si entras directo a http://127.0.0.1:8080/books sin header Host dará 404.
+    - ¿Por qué pasamos el header "Host" directamente?
+      Como todavía NO hemos configurado los nombres (app-authors, app-books) en el
+      DNS ni en /etc/hosts, para evitar depender de resolución DNS podemos apuntar
+      directamente a http://127.0.0.1:8080 y enviarle el header "Host" en la petición.
+    - Ejemplo en HTTP Client de IntelliJ (archivo .http):
+      GET http://127.0.0.1:8080/authors
+      Host: app-authors
+      Accept: application/json
+
+      ###
+      GET http://127.0.0.1:8080/books
+      Host: app-books
+      Accept: application/json
+    - Equivalente por terminal con curl:
+      curl -H "Host: app-books" http://127.0.0.1:8080/books
+      curl -H "Host: app-authors" http://127.0.0.1:8080/authors
+    - (Para entrar por ruta sin header Host se configuran reglas PathPrefix /
+      tags en Consul o defaultRule en Traefik.)
+- Dashboard de Traefik (mapeado "8888:8080"):
+  http://127.0.0.1:8888/dashboard/
+- Panel de Consul (mapeado "8500:8500"):
+  http://127.0.0.1:8500
+- Acceso directo a app-books (si tiene "7070:8080" en docker-compose.yml):
+  http://127.0.0.1:7070/books
+- Nota sobre cambios en docker-compose.yml: si modificas "ports" o "image",
+  usa "docker compose up -d" (no solo "restart") para recrear los contenedores.
+
+
+--------------------------------------------------------------------------------
+10. FLUJO OBLIGATORIO AL MODIFICAR CÓDIGO DE UN MICROSERVICIO (ORDEN EXACTO)
+--------------------------------------------------------------------------------
+¡IMPORTANTE! Cada vez que modifiques código fuente (ej. AuthorsLifecycle.java,
+tags de Traefik, endpoints, etc.), los cambios NO se reflejan solos en Docker.
+Siempre hay que seguir EXACTAMENTE este orden (1 -> 2 -> 3):
+
+  PASO 1: COMPILAR LA APP (generar el nuevo JAR en build/quarkus-app/)
+  - Desde IntelliJ (panel Gradle a la derecha):
+    prog-distribuida -> app-authors -> Tasks -> quarkus -> quarkusBuild
+    (alternativa: prog-distribuida -> app-authors -> Tasks -> build -> build)
+    * OJO: verificar que estás dentro del módulo correcto (app-authors o app-books)
+      y NO en otro módulo (como app-customers).
+  - Desde la terminal (en la raíz del proyecto):
+    cd /home/labcom/IdeaProjects/prog-distribuida
+    ./gradlew :app-authors:quarkusBuild
+    # (o para app-books: ./gradlew :app-books:quarkusBuild)
+
+  PASO 2: GENERAR / RECONSTRUIR LA IMAGEN DOCKER
+  - Desde la carpeta del microservicio:
+    cd /home/labcom/IdeaProjects/prog-distribuida/app-authors
+    docker build -f src/main/docker/Dockerfile.jvm -t app-authors .
+    # (o para app-books: cd .../app-books && docker build -f src/main/docker/Dockerfile.jvm -t app-books .)
+
+  PASO 3: ACTUALIZAR EL DESPLIEGUE (recrear el contenedor en Docker Compose)
+  - Desde la carpeta deployment/app-book-store:
+    cd /home/labcom/IdeaProjects/prog-distribuida/deployment/app-book-store
+    docker compose up -d --force-recreate authors
+    # (alternativa para reiniciar todo el stack:)
+    # docker compose down
+    # docker compose up -d
+
+--- ¿POR QUÉ DEBE SER EXACTAMENTE EN ESE ORDEN? ---
+1. Si saltas el Paso 1 (compilar), el Paso 2 copiará el JAR viejo dentro de la imagen.
+2. Si saltas el Paso 2 (generar imagen), el Paso 3 levantará el contenedor con la imagen vieja.
+3. Si saltas el Paso 3 (actualizar despliegue), seguirá corriendo el contenedor antiguo en memoria.
+   (Un simple "docker compose restart" NO toma la imagen nueva; usa "--force-recreate" o "down" + "up -d".)
+
+
+
